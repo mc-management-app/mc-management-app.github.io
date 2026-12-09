@@ -979,6 +979,12 @@ function start(){
       /* Handed a password by the Overall Admin and still on it. The app must
          not let him past this until he has put his own in. */
       mustChangePassword: !!ME.mustChangePassword,
+      /* Which charters and regions he is actually assigned to, with the
+         offices he holds at each. The flat `offices` list above says what he
+         is somewhere; these say where. The screen needs both to work out
+         which charters are his to run. */
+      charters: Array.isArray(ME.charters)? ME.charters : [],
+      regions:  Array.isArray(ME.regions)?  ME.regions  : [],
       scope: ME.scope, role: "office"
     };
     /* The club's own roles, so the app knows what a man holds even when the
@@ -1455,6 +1461,8 @@ function openOnWhatWeHave(){
     charterId: ME.charterId, clubId: ME.clubId,
     offices: ME.offices || ["brother"],
     mustChangePassword: false,
+    charters: Array.isArray(ME.charters)? ME.charters : [],
+    regions:  Array.isArray(ME.regions)?  ME.regions  : [],
     scope: ME.scope, role: "office"
   };
   loadQueue(last); loadLogQueue(last);
@@ -2956,7 +2964,7 @@ window.__MCF_REPAINT__=function(){ try{ if(S&&S.ready) renderAll(); }catch(e){} 
    itself rather than the club. */
 const APP_NAME="MC Management";
 const APP_SHORT="MC Management";
-const BUILD="98";   // shown bottom-left; say this number when something looks wrong
+const BUILD="99";   // shown bottom-left; say this number when something looks wrong
 /* The update button below reloads with ?fresh=... to get past the browser's own
    10-minute cache. Once we are here that job is done, so take it back out of the
    address bar — otherwise he bookmarks a URL with yesterday's stamp on it. */
@@ -21137,7 +21145,12 @@ function permCharterPicker(list,redraw){
    which is the Overall Admin and nobody else. */
 function myAdminCharters(){
   if(setAll()) return null;
-  const g=S.grants||{};
+  /* His assignments, not his grants. S.grants is the flattened answer to
+     "what may he do" and carries no charters at all; the server hands the
+     list of charters and regions over separately. Reading the wrong one is
+     why a Charter Admin was shown his charter's roll and then refused the
+     one button on it that mattered. */
+  const g=window.__SERVER_USER__||{};
   const offs=officeList();
   const lvl=function(id){
     const o=offs.find(function(x){ return x.id===id; });
@@ -21158,6 +21171,10 @@ function myAdminCharters(){
       const L=lvl(id); return L==="charter"||L==="region"||L==="all"; });
     if(runs) add(c.id);
   });
+  /* An older copy of the page did not get the lists at all. Rather than show
+     a man who plainly runs a charter nothing he can press, fall back to the
+     one charter we do know he sits on. */
+  if(!ids.length && !Array.isArray(g.charters) && setView()) add(g.charterId);
   return ids;
 }
 function runsCharter(id){
