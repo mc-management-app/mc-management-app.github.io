@@ -2920,7 +2920,14 @@ window.__MCF_REPAINT__=function(){ try{ if(S&&S.ready) renderAll(); }catch(e){} 
    itself rather than the club. */
 const APP_NAME="MC Management";
 const APP_SHORT="MC Management";
-const BUILD="93";   // shown bottom-left; say this number when something looks wrong
+const BUILD="95";   // shown bottom-left; say this number when something looks wrong
+/* The update button below reloads with ?fresh=... to get past the browser's own
+   10-minute cache. Once we are here that job is done, so take it back out of the
+   address bar — otherwise he bookmarks a URL with yesterday's stamp on it. */
+try{ if(location.search.indexOf("fresh=")>=0 && window.history && history.replaceState){
+  var _fu=new URL(location.href); _fu.searchParams.delete("fresh");
+  history.replaceState(null,"",_fu.pathname+(_fu.search||"")+(_fu.hash||""));
+} }catch(_e){}
 
 /* ============================ db plumbing ============================ */
 const chains={};
@@ -6747,6 +6754,40 @@ function showLock(){
         }},"Clear it and let me in"))));
   }
   const resetLink=el("button",{class:"btn ghost",style:"font-size:12px",onclick:offerReset},"Forgotten the PIN?");
+
+  /* "It still shows the old build." A service worker is meant to make the app
+     work without signal, and it does that by answering from a copy it kept.
+     When a new build goes up he can sit on the old one until that copy is
+     thrown away. This button throws it away: every worker unregistered, every
+     cache deleted, then a reload with a stamp on the URL so the browser's own
+     10-minute cache cannot answer either. He should never need DevTools. */
+  async function forceFreshCopy(b){
+    if(b){ b.disabled=true; b.textContent="Fetching the latest\u2026"; }
+    try{
+      if(navigator.serviceWorker && navigator.serviceWorker.getRegistrations){
+        const regs=await navigator.serviceWorker.getRegistrations();
+        for(const r of regs){ try{ await r.unregister(); }catch(e){} }
+      }
+    }catch(e){}
+    try{
+      if(window.caches && caches.keys){
+        const keys=await caches.keys();
+        for(const k of keys){ try{ await caches.delete(k); }catch(e){} }
+      }
+    }catch(e){}
+    try{
+      const u=new URL(location.href);
+      u.searchParams.set("fresh", Date.now().toString(36));
+      location.replace(u.toString());
+    }catch(e){ location.reload(); }
+  }
+  function freshRow(){
+    const b=el("button",{class:"btn",style:"font-size:12.5px;padding:8px 14px;border:1px solid var(--line);border-radius:4px;background:var(--chip)",
+      onclick:function(){ forceFreshCopy(b); }},"Get the latest version");
+    return el("div",{style:"margin-top:12px;text-align:center"}, b,
+      el("div",{class:"foot",style:"margin-top:4px"},
+        "You are on build "+BUILD+". Press this if somebody says a fix is up and you cannot see it."));
+  }
   if(canReset&&needPin) resetBox.append(resetLink);
 
   box.append(el("div",{class:"card"},
@@ -6759,6 +6800,7 @@ function showLock(){
     el("button",{class:"btn primary",onclick:tryUnlock}, platform?"Open the books":"Sign in"),
     err,
     resetBox,
+    freshRow(),
     el("div",{class:"foot"}, platform
       ? "The PIN keeps the books off the screen if you leave this open. Who you are comes from your Claude sign-in, not from this box."
       : "This names you on every entry you capture. It is a latch, not a safe \u2014 anyone with this PC and some know-how can read past it.")));
@@ -12383,14 +12425,14 @@ function renderCharterPicker(){
   /* A regional or national office bearer rides through his charters from
      here. The server decides whether he may open the one he picked. */
   slot.textContent="";
-  const box=el("div",{style:"padding:2px 14px 10px"});
+  const box=el("div",{style:"padding:2px 14px 12px"});
   slot.append(box);
   /* It used to be painted white and black whatever the rest of the rail was
      doing, so on a dark screen it sat there like a hole. It wears the same
      tokens as every other control now. */
   const sel=el("select",{id:"charterSel",class:"cn",style:
-    "width:100%;font-size:12.5px;padding:7px 8px;border:1px solid var(--line);"+
-    "border-radius:4px;background:var(--chip);color:var(--ink)"},
+    "width:100%;font-size:14.5px;font-weight:600;padding:11px 10px;min-height:44px;border:1px solid var(--line);"+
+    "border-radius:4px;background:var(--chip);color:var(--ink);cursor:pointer"},
     list.map(c=>el("option",{value:c.id,selected:c.id===current?true:null},
       c.name+(c.region?("  \u00b7  "+c.region):"")+(c.active===false?"  (closed)":""))));
   sel.addEventListener("change",()=>{
@@ -12411,7 +12453,7 @@ function renderCharterPicker(){
         : msg, true);
     });
   });
-  box.append(el("div",{class:"eyebrow",style:"margin-bottom:4px"},"Working on"),sel);
+  box.append(el("div",{class:"eyebrow",style:"margin-bottom:6px"},"Working on"),sel);
 }
 
 /* A club's own font is rarely the width of the one it replaces, and a long
@@ -17887,7 +17929,7 @@ function moveCharterModal(memberId, after){
      el("label",{class:"f"},el("span",{},"Going to"),to),
      note, warn, err],
     [el("div",{class:"spacer"}),
-     el("button",{class:"btn",onclick:closeModal},"Cancel"), go],
+     el("button",{class:"btn",onclick:closeModal},"Cancel"), doit],
     {wide:true});
 }
 
