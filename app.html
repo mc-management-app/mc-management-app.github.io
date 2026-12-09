@@ -719,6 +719,16 @@ function card(){
       '<div id="mcf-err" style="color:#e08b7e;font-size:12.5px;margin-top:12px;min-height:18px"></div>'+
       '<button id="mcf-forgot" type="button" style="margin-top:6px;background:none;border:0;'+
         'color:#8f8b81;font-size:12px;text-decoration:underline;cursor:pointer">Forgotten your password?</button>'+
+      /* The sign-in screen is the one place every man passes through, and it is
+         where he stands when somebody tells him a fix is up and he cannot see
+         it. This throws away the kept copy and the worker that serves it. */
+      '<div style="margin-top:18px;padding-top:14px;border-top:1px solid #26261f">'+
+        '<button id="mcf-fresh" type="button" style="padding:8px 14px;border:1px solid #3a3a32;'+
+          'border-radius:4px;background:#17171a;color:#cfcabd;font-size:12.5px;cursor:pointer">'+
+          'Get the latest version</button>'+
+        '<div style="font-size:11.5px;color:#6f6b63;margin-top:6px;line-height:1.5">'+
+          'Press this if somebody says a fix is up and you cannot see it.</div>'+
+      '</div>'+
     '</form>';
   return box;
 }
@@ -910,6 +920,32 @@ function showSignIn(message){
     });
     form.appendChild(swap);
   }
+  var fresh=box.querySelector("#mcf-fresh");
+  if(fresh) fresh.addEventListener("click",function(){
+    fresh.disabled=true; fresh.textContent="Fetching the latest\u2026";
+    var done=function(){
+      try{
+        var u=new URL(location.href);
+        u.searchParams.set("fresh", Date.now().toString(36));
+        location.replace(u.toString());
+      }catch(e){ location.reload(); }
+    };
+    var jobs=[];
+    try{
+      if(navigator.serviceWorker && navigator.serviceWorker.getRegistrations)
+        jobs.push(navigator.serviceWorker.getRegistrations().then(function(rs){
+          return Promise.all(rs.map(function(r){ return r.unregister().catch(function(){}); }));
+        }).catch(function(){}));
+    }catch(e){}
+    try{
+      if(window.caches && caches.keys)
+        jobs.push(caches.keys().then(function(ks){
+          return Promise.all(ks.map(function(k){ return caches.delete(k).catch(function(){}); }));
+        }).catch(function(){}));
+    }catch(e){}
+    Promise.all(jobs).then(done, done);
+    setTimeout(done, 4000);
+  });
   box.querySelector("#mcf-forgot").addEventListener("click",function(){
     var email=box.querySelector("#mcf-email").value.trim();
     if(!email){ err.textContent="Type your email above first."; return; }
@@ -2920,7 +2956,7 @@ window.__MCF_REPAINT__=function(){ try{ if(S&&S.ready) renderAll(); }catch(e){} 
    itself rather than the club. */
 const APP_NAME="MC Management";
 const APP_SHORT="MC Management";
-const BUILD="95";   // shown bottom-left; say this number when something looks wrong
+const BUILD="96";   // shown bottom-left; say this number when something looks wrong
 /* The update button below reloads with ?fresh=... to get past the browser's own
    10-minute cache. Once we are here that job is done, so take it back out of the
    address bar — otherwise he bookmarks a URL with yesterday's stamp on it. */
