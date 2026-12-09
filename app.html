@@ -2889,7 +2889,7 @@ window.__MCF_REPAINT__=function(){ try{ if(S&&S.ready) renderAll(); }catch(e){} 
    itself rather than the club. */
 const APP_NAME="MC Management";
 const APP_SHORT="MC Management";
-const BUILD="91";   // shown bottom-left; say this number when something looks wrong
+const BUILD="92";   // shown bottom-left; say this number when something looks wrong
 
 /* ============================ db plumbing ============================ */
 const chains={};
@@ -20847,6 +20847,99 @@ function viewPerms(){
 
    The fuller form - offices for the club as a whole, and seats in regions -
    is behind More, and only means anything once he has a login. */
+/* ------------------------------------------- which charters he is looking at
+   A club with several charters has a long roll, and a man setting permissions
+   is nearly always working one charter at a time. This is a plain drop-down
+   of tick boxes: none ticked means all of them, which is also where it starts.
+   The choice is remembered while the app is open and goes nowhere near the
+   books. */
+function permCharterSet(){
+  if(!Array.isArray(S.permCharters)) S.permCharters=[];
+  return S.permCharters;
+}
+function permCharterOn(id){
+  const set=permCharterSet();
+  return set.length===0 || set.indexOf(id)>=0;
+}
+function permCharterWords(list){
+  const set=permCharterSet();
+  if(!set.length) return "All charters";
+  if(set.length===1){
+    const hit=list.find(function(c){ return c[0]===set[0]; });
+    return hit? hit[1] : "1 charter";
+  }
+  return set.length+" charters";
+}
+/* list is [[id,name],...] in the order they should appear */
+function permCharterPicker(list,redraw){
+  if(list.length<2) return null;
+  const set=permCharterSet();
+  const open=!!S.permChOpen;
+  const head=el("button",{class:"btn",onclick:function(){
+    S.permChOpen=!open; redraw(); }},
+    permCharterWords(list)+"  "+(open?"\u25b4":"\u25be"));
+  if(!open) return el("div",{class:"row",style:"gap:8px;margin-bottom:10px"},head);
+
+  const rows=list.map(function(c){
+    const on=set.indexOf(c[0])>=0;
+    const box=el("input",{type:"checkbox",checked:on?true:null,
+      onchange:function(){
+        const at=S.permCharters.indexOf(c[0]);
+        if(at>=0) S.permCharters.splice(at,1); else S.permCharters.push(c[0]);
+        redraw();
+      }});
+    return el("label",{style:"display:flex;align-items:center;gap:9px;padding:5px 2px;cursor:pointer"},
+      box, el("span",{},c[1]), el("span",{class:"cat"},c[2]+(c[2]===1?" man":" men")));
+  });
+  const panel=el("div",{style:"border:1px solid var(--line);border-radius:4px;"
+      +"padding:10px 12px;margin-bottom:10px;display:flex;flex-direction:column;gap:2px"},
+    rows.concat([
+      el("div",{class:"row",style:"gap:8px;margin-top:8px"},
+        el("button",{class:"btn ghost",onclick:function(){
+          S.permCharters=[]; redraw(); }},"Show all"),
+        el("div",{class:"spacer"}),
+        el("button",{class:"btn",onclick:function(){
+          S.permChOpen=false; redraw(); }},"Done"))]));
+  return el("div",{},
+    el("div",{class:"row",style:"gap:8px;margin-bottom:8px"},head), panel);
+}
+
+/* -------------------------------------------- the wall, said out loud
+   A man is told what he may see and why. The club's shape is known to every
+   man - org_tree hands down every region and charter - so the count is honest:
+   how many charters he can open, out of how many the club has. What is behind
+   each charter is a different question, and the database answers that one. */
+function permScopeLine(seenIds){
+  const all=orgCharters();
+  const total=all.length;
+  const seen=seenIds.length;
+  const sc=myScope();
+  const outOf=total? (" of the club's "+total) : "";
+  if(isAdmin() || sc==="national"){
+    return el("div",{class:"note"},
+      el("b",{},total? ("You see every charter in the club \u2014 all "+total+" of them.")
+                     : "You see every charter in the club."),
+      " A national office carries the whole club, its books included.");
+  }
+  if(sc==="region"){
+    const regions=[];
+    all.forEach(function(x){
+      if(seenIds.indexOf(String(x.ch.id))>=0 && regions.indexOf(x.region.name)<0)
+        regions.push(x.region.name);
+    });
+    return el("div",{class:"note"},
+      el("b",{},"You see "+seen+outOf+(total===1?" charter.":" charters.")),
+      regions.length? (" Those are the charters in "+regions.join(" and ")
+                       +", where you hold your seat. The rest of the club is closed to you.")
+                    : " Those are the charters in your region. The rest of the club is closed to you.");
+  }
+  return el("div",{class:"note"},
+    el("b",{}, seen===1? "You see your own charter only."
+                       : ("You see "+seen+outOf+" charters.")),
+    " A charter office reaches no further than its own charter. Every other charter's"
+    +" books are shut to you, and that is the database's doing, not the screen's.");
+}
+
 function permPeople(){
   const offs=officeList();
   const roll=(S.perm.roll||[]).slice();
@@ -20882,17 +20975,38 @@ function permPeople(){
       if(!g){ g=[r.charterId, r.charterName||"Charter", []]; groups.push(g); }
       g[2].push(r);
     });
-    groups.forEach(function(g){
+    /* the drop-down lists every charter with its own count, whatever is ticked */
+    const chList=groups.map(function(g){ return [g[0], g[1], g[2].length]; });
+    const picker=permCharterPicker(chList,draw);
+    if(picker) body.append(picker);
+
+    const shown=groups.filter(function(g){ return permCharterOn(g[0]); });
+    if(!shown.length){
+      body.append(el("div",{style:"font-size:12.5px;color:var(--muted)"},
+        "No charter ticked. Tick one above, or press Show all."));
+      return;
+    }
+    shown.forEach(function(g){
       const rows=el("div",{style:"display:flex;flex-direction:column;gap:8px"});
       g[2].forEach(function(r){ rows.append(permRollRow(r,chairRoles,byMember,charters,regions,offs,draw)); });
+      /* the charter is named even when there is only one of it, so a man is
+         never left guessing whose roll he is changing */
       body.append(el("div",{},
-        groups.length>1? el("div",{class:"eyebrow",style:"margin-bottom:7px"},g[1]) : null,
+        el("div",{class:"eyebrow",style:"margin-bottom:7px"},
+          g[1]+"  \u00b7  "+g[2].length+(g[2].length===1?" man":" men")),
         rows));
     });
   }
   draw();
 
+  const seenIds=[];
+  roll.forEach(function(r){
+    const k=String(r.charterId||"");
+    if(k && seenIds.indexOf(k)<0) seenIds.push(k);
+  });
+
   return [
+    permScopeLine(seenIds),
     el("div",{class:"note"},
       el("b",{},"Every man on the roll is here, whether he has signed in or not."),
       " Tap what he holds. A man with nothing ticked is a Brother — he may put his own"
