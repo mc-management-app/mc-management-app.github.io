@@ -2956,7 +2956,7 @@ window.__MCF_REPAINT__=function(){ try{ if(S&&S.ready) renderAll(); }catch(e){} 
    itself rather than the club. */
 const APP_NAME="MC Management";
 const APP_SHORT="MC Management";
-const BUILD="97";   // shown bottom-left; say this number when something looks wrong
+const BUILD="98";   // shown bottom-left; say this number when something looks wrong
 /* The update button below reloads with ?fresh=... to get past the browser's own
    10-minute cache. Once we are here that job is done, so take it back out of the
    address bar — otherwise he bookmarks a URL with yesterday's stamp on it. */
@@ -21438,6 +21438,10 @@ function lastSeenLine(r){
 function loginButton(r){
   const srv=window.__MCF_SERVER__;
   if(!(srv && srv.createLogin)) return null;
+  /* A regional man can see charters he does not run. The database refuses
+     him a login on those, so there is no sense in showing him the button and
+     letting him find out by pressing it. */
+  if(!runsCharter(r.charterId)) return null;
   if(!r.hasLogin && !(r.email||"").trim()){
     return el("span",{style:"font-size:11.5px;color:var(--muted)"},"Needs an email first");
   }
