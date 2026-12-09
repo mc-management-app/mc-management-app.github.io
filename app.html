@@ -2956,7 +2956,7 @@ window.__MCF_REPAINT__=function(){ try{ if(S&&S.ready) renderAll(); }catch(e){} 
    itself rather than the club. */
 const APP_NAME="MC Management";
 const APP_SHORT="MC Management";
-const BUILD="96";   // shown bottom-left; say this number when something looks wrong
+const BUILD="97";   // shown bottom-left; say this number when something looks wrong
 /* The update button below reloads with ?fresh=... to get past the browser's own
    10-minute cache. Once we are here that job is done, so take it back out of the
    address bar — otherwise he bookmarks a URL with yesterday's stamp on it. */
@@ -12305,10 +12305,14 @@ function viewAllowed(v){
      nothing for them to talk to, so they are not offered at all rather than
      offered and then refused. */
   if(v.server && !ccb()) return false;
-  /* Permissions is the Overall Admin's screen and nobody else's. The database
-     refuses every call behind it to anybody else, so offering it would only
-     waste his time. */
-  if(v.area==="perms") return setAll();
+  /* Permissions used to be the Overall Admin's screen and nobody else's.
+     A club with charters in four provinces cannot work that way: the man who
+     knows who was voted in last night is the Charter Admin, not somebody on
+     the other side of the country. So he gets the screen too - cut down to
+     his own charters, with the roles matrix and the club wide and regional
+     seats closed to him. The database enforces every bit of that; this only
+     stops offering him what it would refuse. */
+  if(v.area==="perms") return setAll()||setView();
   /* On the club's own server the roles decide, screen by screen, and a club
      that has written its own roles has already said what each one sees. The
      areas below are what a copy running on its own has to go on. */
@@ -21012,6 +21016,10 @@ function viewGlobal(){
 const LEVEL_WORD={none:"Hidden",view:"May look",edit:"May change"};
 function permTab(){ return S.permTab||"people"; }
 function permNav(){
+  /* Writing a role is a different thing from handing one out, and it stays
+     the Overall Admin's. A Charter Admin picks from the roles the club has;
+     he does not get to invent one that sees the national returns. */
+  if(!setAll()){ S.permTab="people"; return null; }
   const tabs=[["people","People"],["roles","Roles"]];
   return el("div",{class:"row",style:"gap:8px;margin-bottom:4px"},
     tabs.map(function(t){
@@ -21041,12 +21049,12 @@ function viewPerms(){
       renderAll();
     });
   }
-  if(S.perm.loading) return [permNav(), el("div",{class:"note"},"Reading the club's roles…")];
+  if(S.perm.loading) return [permNav(), el("div",{class:"note"},"Reading the club's roles…")].filter(Boolean);
   if(S.perm.error) return [permNav(),
     el("div",{class:"note bad"},el("b",{},"The server would not say."), " "+S.perm.error,
       el("div",{class:"row",style:"margin-top:10px"},
-        el("button",{class:"btn",onclick:function(){ S.perm=null; renderAll(); }},"Try again")))];
-  return [permNav()].concat(permTab()==="roles"? permRoles() : permPeople());
+        el("button",{class:"btn",onclick:function(){ S.perm=null; renderAll(); }},"Try again")))].filter(Boolean);
+  return [permNav()].filter(Boolean).concat(permTab()==="roles"? permRoles() : permPeople());
 }
 
 /* ------------------------------------------------------------- the people
@@ -21123,6 +21131,39 @@ function permCharterPicker(list,redraw){
    man - org_tree hands down every region and charter - so the count is honest:
    how many charters he can open, out of how many the club has. What is behind
    each charter is a different question, and the database answers that one. */
+/* The charters this man may hand out offices at. The same rule the database
+   uses: an office with settings rights at the charter, or a regional seat
+   that carries the charters under it. Null means every charter there is,
+   which is the Overall Admin and nobody else. */
+function myAdminCharters(){
+  if(setAll()) return null;
+  const g=S.grants||{};
+  const offs=officeList();
+  const lvl=function(id){
+    const o=offs.find(function(x){ return x.id===id; });
+    return o? (o.set||"none") : "none";
+  };
+  const ids=[];
+  const add=function(id){ if(id && ids.indexOf(id)<0) ids.push(id); };
+  const tree=orgTree()||{};
+  (g.regions||[]).forEach(function(r){
+    const runs=(r.offices||[]).some(function(id){
+      const L=lvl(id); return L==="region"||L==="all"; });
+    if(!runs) return;
+    const hit=(tree.regions||[]).find(function(x){ return x.id===r.id; });
+    ((hit||{}).charters||[]).forEach(function(c){ add(c.id); });
+  });
+  (g.charters||[]).forEach(function(c){
+    const runs=(c.offices||[]).some(function(id){
+      const L=lvl(id); return L==="charter"||L==="region"||L==="all"; });
+    if(runs) add(c.id);
+  });
+  return ids;
+}
+function runsCharter(id){
+  const mine=myAdminCharters();
+  return mine===null || mine.indexOf(id)>=0;
+}
 function permScopeLine(seenIds){
   const all=orgCharters();
   const total=all.length;
@@ -21427,6 +21468,14 @@ function loginButton(r){
 }
 
 function permPersonForm(p,offs,charters,regions){
+  /* Whose offices is HE allowed to set? The Overall Admin, everybody's. A
+     Charter Admin, only at the charters he runs, and only the offices that
+     belong to a charter. The database refuses the rest outright, so what is
+     left off this form is what would have been refused anyway - better not
+     to show a man a tick box that cannot be saved. */
+  const all=setAll();
+  const runs=function(id){ return all || runsCharter(id); };
+  const pickCharters=all? charters : charters.filter(function(c){ return runs(c.id); });
   /* His own copy to work on, so nothing changes until Save is pressed. */
   const work={
     clubOffices:(p.clubOffices||[]).slice(),
@@ -21439,9 +21488,16 @@ function permPersonForm(p,offs,charters,regions){
   const err=el("div",{style:"font-size:12px;color:var(--bad)"});
 
   /* Where he sits. His home charter is the one his own statement comes from. */
+  /* A man already posted to a charter this one does not run stays on the
+     list, selected, so saving does not quietly try to move him home. */
+  const homeOpts=pickCharters.slice();
+  if(work.charterId && !homeOpts.some(function(c){ return c.id===work.charterId; })){
+    const cur=charters.find(function(c){ return c.id===work.charterId; });
+    if(cur) homeOpts.unshift(cur);
+  }
   const homeSel=el("select",{onchange:function(e){ work.charterId=e.target.value; }},
     el("option",{value:"",selected:work.charterId?null:true},"— none —"),
-    charters.map(function(c){ return el("option",{value:c.id,
+    homeOpts.map(function(c){ return el("option",{value:c.id,
       selected:c.id===work.charterId?true:null}, c.name+(c.region?(" — "+c.region):"")); }));
   const activeBox=el("input",{type:"checkbox",checked:work.active?true:null,
     onchange:function(e){ work.active=e.target.checked; }});
@@ -21462,7 +21518,7 @@ function permPersonForm(p,offs,charters,regions){
 
   /* The offices he holds for the club as a whole - the Overall Admin and the
      national table. These are not tied to any one charter. */
-  wrap.append(el("div",{},
+  if(all) wrap.append(el("div",{},
     el("div",{class:"eyebrow",style:"margin-bottom:6px"},"For the club as a whole"),
     ticks(work.clubOffices,null,function(o){ return o.scope==="national"||o.set==="all"; })));
 
@@ -21471,15 +21527,29 @@ function permPersonForm(p,offs,charters,regions){
   function drawCh(){
     chBox.textContent="";
     work.charters.forEach(function(row,i){
-      chBox.append(el("div",{style:"border-left:2px solid var(--line);padding:2px 0 6px 12px"},
+      const mayTouch=runs(row.id);
+      /* A man can ride with more than one charter. The ones this admin does
+         not run are still shown, so he can see the whole picture, but they
+         are read only and say so - the alternative is a Remove button that
+         the database throws back at him. */
+      const names=(row.offices||[]).map(function(id){
+        const o=offs.find(function(x){ return x.id===id; });
+        return o? o.label : id;
+      }).join(", ") || "Nothing set";
+      chBox.append(el("div",{style:"border-left:2px solid var(--line);padding:2px 0 6px 12px"
+        +(mayTouch?"":";opacity:.72")},
         el("div",{class:"row",style:"align-items:center;gap:8px"},
           el("b",{style:"font-size:12.5px"},row.name||"Charter"),
           el("div",{class:"spacer"}),
-          el("button",{class:"btn ghost danger",onclick:function(){
-            work.charters.splice(i,1); drawCh(); }},"Remove")),
-        ticks(row.offices,null,function(o){ return o.scope==="charter"||o.scope==="self"; })));
+          mayTouch
+            ? el("button",{class:"btn ghost danger",onclick:function(){
+                work.charters.splice(i,1); drawCh(); }},"Remove from "+(row.name||"this charter"))
+            : el("span",{style:"font-size:11.5px;color:var(--muted)"},"not yours to change")),
+        mayTouch
+          ? ticks(row.offices,null,function(o){ return o.scope==="charter"||o.scope==="self"; })
+          : el("div",{style:"font-size:12.5px;color:var(--muted)"},names)));
     });
-    const left=charters.filter(function(c){
+    const left=pickCharters.filter(function(c){
       return !work.charters.some(function(r){ return r.id===c.id; }); });
     if(left.length) chBox.append(el("div",{class:"row",style:"align-items:flex-end;gap:8px;margin-top:2px"},
       el("label",{class:"f",style:"flex:1 1 200px"},el("span",{},"Add a charter"),
@@ -21530,8 +21600,13 @@ function permPersonForm(p,offs,charters,regions){
         })())));
   }
   drawRg();
-  wrap.append(el("div",{},
+  if(all) wrap.append(el("div",{},
     el("div",{class:"eyebrow",style:"margin-bottom:6px"},"In these regions"),rgBox));
+  else if(work.regions.length) wrap.append(el("div",{},
+    el("div",{class:"eyebrow",style:"margin-bottom:6px"},"In these regions"),
+    el("div",{style:"font-size:12.5px;color:var(--muted)"},
+      work.regions.map(function(r){ return r.name||"Region"; }).join(", ")
+      +" \u2014 the Overall Admin's to change.")));
 
   wrap.append(el("div",{class:"row",style:"align-items:flex-end;gap:12px"},
     el("label",{class:"f",style:"flex:1 1 200px"},el("span",{},"His home charter"),homeSel),
@@ -21544,10 +21619,18 @@ function permPersonForm(p,offs,charters,regions){
     el("button",{class:"btn",onclick:function(){ S.permOpen=null; renderAll(); }},"Leave it"),
     el("button",{class:"btn primary",onclick:function(e){
       const btn=e.target; btn.disabled=true; err.textContent="";
-      const body={clubOffices:work.clubOffices,
-        charters:work.charters.map(function(c){ return {id:c.id,offices:c.offices}; }),
-        regions:work.regions.map(function(r){ return {id:r.id,offices:r.offices}; }),
-        charterId:work.charterId||null, active:work.active};
+      /* A Charter Admin sends his charters and nothing else. The club wide
+         offices and the regions are left out of the call entirely rather
+         than sent back unchanged, so there is no way for a stale copy on
+         this screen to overwrite something somebody else has since set. */
+      const body=all
+        ? {clubOffices:work.clubOffices,
+           charters:work.charters.map(function(c){ return {id:c.id,offices:c.offices}; }),
+           regions:work.regions.map(function(r){ return {id:r.id,offices:r.offices}; }),
+           charterId:work.charterId||null, active:work.active}
+        : {charters:work.charters.filter(function(c){ return runs(c.id); })
+                       .map(function(c){ return {id:c.id,offices:c.offices}; }),
+           charterId:work.charterId||null, active:work.active};
       window.__MCF_SERVER__.saveAssignments(p.id,body).then(function(list){
         S.perm.people=list; S.permOpen=null;
         toast("Saved for "+(p.name||p.email||"him")+".");
