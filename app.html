@@ -1225,6 +1225,37 @@ window.__MCF_SERVER__ = {
     return sb.rpc("import_old_change_log").then(function(r){
       if(r.error) throw refused(r.error); return r.data; });
   },
+  /* ------------------------------------------------- moving a man
+     The roll a man is on is decided by whose books he is written into, so
+     moving him means lifting the record out of one charter's roll and
+     putting it into another's. Every write here goes through the same wall
+     as any other: the database refuses outright if this office may not
+     write at that charter, so there is nothing to talk past.
+
+     Read first, write second, and the caller takes him off the old roll
+     only once the new one has been read back with him on it. A man copied
+     and not removed is a nuisance; a man removed and not copied is gone. */
+  membersAt: function(charterId){
+    return ready.then(function(){
+      return sb.from("charter_docs").select("data")
+        .eq("charter_id", charterId).eq("path","config/members").maybeSingle();
+    }).then(function(r){
+      if(r && r.error) throw refused(r.error);
+      var d = (r && r.data && r.data.data) || {};
+      return Array.isArray(d.members)? d.members : [];
+    });
+  },
+  putMembersAt: function(charterId, members){
+    return ready.then(function(){
+      return sb.from("charter_docs").upsert(
+        {charter_id:charterId, path:"config/members",
+         data:{members:clone(members)}, updated_at:new Date().toISOString()},
+        {onConflict:"charter_id,path"});
+    }).then(function(r){
+      if(r && r.error) throw refused(r.error);
+      return true;
+    });
+  },
   listRoll: function(){
     return sb.rpc("all_roll").then(function(r){
       if(r.error) throw refused(r.error);
@@ -2889,7 +2920,7 @@ window.__MCF_REPAINT__=function(){ try{ if(S&&S.ready) renderAll(); }catch(e){} 
    itself rather than the club. */
 const APP_NAME="MC Management";
 const APP_SHORT="MC Management";
-const BUILD="92";   // shown bottom-left; say this number when something looks wrong
+const BUILD="93";   // shown bottom-left; say this number when something looks wrong
 
 /* ============================ db plumbing ============================ */
 const chains={};
@@ -11314,7 +11345,7 @@ const GUIDE=[
 
  {id:"transfers", title:"Moving between charters", lead:"A brother moves on two signatures, never one.", who:"admin",
   steps:[
-   "Start a transfer, or use Transfer to another charter on his own record.",
+   "To put a man on another charter's roll, open him and use Move to another charter.",
    "Pick the brother and the charter he is going to. What he stands at is shown before you go further.",
    "His own charter writes his getuigskrif and releases him. The books will not release him without one.",
    "The receiving charter then accepts him. Until it does, nothing has moved.",
@@ -12328,6 +12359,7 @@ function forgetCharterState(){
   S.sel=null; S.filters={}; S.report=null; S.dashEvent=null; S.pick={};
   S.perm=null; S.permOpen=null; S.permRole=null; S.permCopy=null;
   S.permTab="people"; S.order=[];
+  S.permCharters=[]; S.permChOpen=false;
   /* a screen he may see in one charter and not the next */
   if(!VIEWS.some(function(v){ return v.id===S.view && viewAllowed(v); }))
     S.view=firstAllowed();
@@ -12353,9 +12385,12 @@ function renderCharterPicker(){
   slot.textContent="";
   const box=el("div",{style:"padding:2px 14px 10px"});
   slot.append(box);
+  /* It used to be painted white and black whatever the rest of the rail was
+     doing, so on a dark screen it sat there like a hole. It wears the same
+     tokens as every other control now. */
   const sel=el("select",{id:"charterSel",class:"cn",style:
-    "width:100%;font-size:12px;padding:4px 6px;border:1px solid var(--line);"+
-    "border-radius:6px;background:#fff;color:var(--ink)"},
+    "width:100%;font-size:12.5px;padding:7px 8px;border:1px solid var(--line);"+
+    "border-radius:4px;background:var(--chip);color:var(--ink)"},
     list.map(c=>el("option",{value:c.id,selected:c.id===current?true:null},
       c.name+(c.region?("  \u00b7  "+c.region):"")+(c.active===false?"  (closed)":""))));
   sel.addEventListener("change",()=>{
@@ -12366,7 +12401,15 @@ function renderCharterPicker(){
     open(id).then(()=>{
       forgetCharterState();
       renderAll();
-    }).catch(e=>{ sel.value=current; toast((e&&e.message)||"Could not open that charter.",true); });
+    }).catch(e=>{
+      sel.value=current;
+      /* This list was read when he signed in. If his charters have been
+         changed since, it is out of date and the server is right to refuse. */
+      const msg=(e&&e.message)||"Could not open that charter.";
+      toast(/not yours/i.test(msg)
+        ? "That charter is no longer yours. Sign out and in to refresh the list."
+        : msg, true);
+    });
   });
   box.append(el("div",{class:"eyebrow",style:"margin-bottom:4px"},"Working on"),sel);
 }
@@ -17756,6 +17799,98 @@ function defaultGetuigskrif(t){
     "He goes with our blessing.";
 }
 
+/* ------------------------------------------- move a man to another charter
+   What a man's charter is, as far as the books are concerned, is whose roll
+   he is written on. Nothing else decides it. So moving him is a real move:
+   his record is written onto the other charter's roll and then taken off
+   this one, in that order, with the new roll read back before anything is
+   removed. If the second half fails he is on both rolls, which is untidy and
+   fixable; the other way round he would simply be gone.
+
+   What he owes or is owed goes with him as his opening figure, which is how
+   a transfer has always been settled between charters - the entries
+   themselves belong to the books that made them and stay where they are.
+
+   The old Transfer button called a server this app no longer has, so it shut
+   the window and did nothing at all. */
+function moveCharterModal(memberId, after){
+  const srv=window.__MCF_SERVER__;
+  const m=member(memberId);
+  if(!m){ toast("No such brother.",true); return; }
+  if(!(srv && srv.membersAt && srv.putMembersAt)){
+    modal("Move "+(m.knownAs||"him"),
+      [el("div",{class:"note bad"},el("b",{},"Not on this copy."),
+        " Moving a man between charters needs the club's server. This copy keeps"
+        +" its own books and has only the one roll.")],
+      [el("div",{class:"spacer"}),el("button",{class:"btn",onclick:closeModal},"Close")]);
+    return;
+  }
+  const here=(srv.charter&&srv.charter())||"";
+  const all=(srv.charters&&srv.charters())||[];
+  const others=all.filter(function(c){ return c.id!==here; });
+  if(!others.length){
+    modal("Move "+(m.knownAs||"him"),
+      [el("div",{class:"note bad"},"There is no other charter you may write to.")],
+      [el("div",{class:"spacer"}),el("button",{class:"btn",onclick:closeModal},"Close")]);
+    return;
+  }
+  const to=el("select",{id:"mv-to"},[el("option",{value:""},"\u2014 choose \u2014")]
+    .concat(others.map(function(c){ return el("option",{value:c.id},c.name); })));
+  const bal=balanceOf(m.id, Number(m.opening)||0);
+  const note=el("div",{class:"note"});
+  note.append(el("div",{},(m.knownAs||"He")+" stands at ",
+    el("b",{class:bal<-0.004?"neg":(bal>0.004?"pos":"")},money(bal)),
+    bal<-0.004? ". He owes that, and it goes with him as his opening figure."
+    : bal>0.004? ". The club holds that for him, and it goes with him as his opening figure."
+               : ". His books are square."));
+  const warn=el("div",{class:"note"},
+    el("b",{},"His entries stay here."),
+    " The statement he built up at this charter belongs to these books and is not"
+    +" carried across. Only what he stands at comes with him.");
+  const err=el("div",{style:"font-size:12px;color:var(--bad)"});
+
+  const doit=el("button",{class:"btn primary",onclick:function(){
+    err.textContent="";
+    const id=to.value;
+    if(!id){ err.textContent="Which charter is he going to?"; return; }
+    const name=(others.find(function(c){ return c.id===id; })||{}).name||"";
+    doit.disabled=true; doit.textContent="Moving\u2026";
+    const rec=Object.assign({}, m, {opening:Math.round(bal*100)/100, charter:name});
+    /* onto the new roll first */
+    srv.membersAt(id).then(function(list){
+      const without=list.filter(function(x){ return x && x.id!==rec.id; });
+      without.push(rec);
+      return srv.putMembersAt(id, without);
+    }).then(function(){
+      /* read it back before taking him off here */
+      return srv.membersAt(id);
+    }).then(function(check){
+      if(!check.some(function(x){ return x && x.id===rec.id; }))
+        throw new Error("He did not arrive at "+name+". Nothing has been changed here.");
+      const i=S.members.findIndex(function(x){ return x.id===rec.id; });
+      if(i>=0) S.members.splice(i,1);
+      return saveMembers();
+    }).then(function(){
+      logChange&&logChange("member.moved",{who:rec.id,to:name});
+      closeModal();
+      toast((m.knownAs||"He")+" is now on "+name+"'s roll.");
+      if(after) after(); else go("members");
+    }).catch(function(e){
+      doit.disabled=false; doit.textContent="Move him";
+      err.textContent=(e&&e.message)||"The server would not do that.";
+    });
+  }},"Move him");
+
+  modal("Move "+(m.knownAs||"him")+" to another charter",
+    [el("div",{class:"note"},"He is written onto the other charter's roll first, and taken"
+       +" off this one only once he is seen there."),
+     el("label",{class:"f"},el("span",{},"Going to"),to),
+     note, warn, err],
+    [el("div",{class:"spacer"}),
+     el("button",{class:"btn",onclick:closeModal},"Cancel"), go],
+    {wide:true});
+}
+
 function askTransferModal(memberId,after){
   const C=ccb();
   const roll=S.members.filter(m=>m.active!==false);
@@ -17833,7 +17968,8 @@ function leaveModal(m,after){
       "He leaves owing "+money(Math.abs(bal))+". Taking him off the roll does not clear it — "+
       "write it off on his statement if that is what the meeting decided.") : null,
     el("div",{class:"note"},"If he is moving to another charter, close this and use ",
-      el("b",{},"Transfer to another charter")," instead — that carries his statement across with him.")
+      el("b",{},"Move to another charter")," instead \u2014 that puts him on their roll and"
+      +" carries what he stands at across as his opening figure.")
   ],[el("div",{class:"spacer"}),el("button",{class:"btn",onclick:closeModal},"Cancel"),
      el("button",{class:"btn danger",onclick:()=>{
        if(!why.value){ toast("Say why he is leaving. In a year nobody will remember.",true); return; }
@@ -23089,8 +23225,15 @@ function memberModal(id){
       }}, bikes.length? "Add another bike" : "Add a bike")));
   }
   drawBikes();
-  f.charter=charterPicker("m-charter", m.charter||myCharter(),
-    {blank:orgCharters().length? "\u2014 not set \u2014" : null});
+  /* Which charter he rides with. This used to be a picker off the structure,
+     and it was a lie: a man is on the roll of the charter whose books he is
+     written into, and nothing here ever moved him. Choosing another charter
+     put its name inside his record and left the man himself on the charter
+     that happened to be open - so he appeared on the wrong roll, and the
+     right one stayed empty. It now says which books he is going into, which
+     is the thing that is actually true. To put a man on another charter,
+     open that charter first. */
+  f.charterName = myCharter();
   const body=[
     photo.node,
     el("div",{class:"grid3"},
@@ -23111,10 +23254,12 @@ function memberModal(id){
     el("div",{},
       el("div",{class:"eyebrow",style:"margin-bottom:7px"},"What he rides"),
       bikeBox),
-    (mineOnly||!orgCharters().length)? null : el("label",{class:"f"},
-      el("span",{},"Charter"),f.charter,
+    (mineOnly||!f.charterName)? null : el("label",{class:"f"},
+      el("span",{},"Charter"),
+      el("div",{style:"padding:9px 2px;font-weight:600"},f.charterName),
       el("span",{style:"font-size:11.5px;color:var(--muted)"},
-        "From the club's structure, by region.")),
+        id? "These are this charter's books. To move him to another charter, add him there and take him off here."
+          : "He goes onto this charter's roll. To put him on another charter, open that charter first.")),
     mineOnly? null : el("div",{class:"grid2"},
       el("label",{class:"f"},el("span",{},"The day he got his patch"),f.patchedOn),
       el("div",{style:"font-size:12px;color:var(--muted);align-self:end;padding-bottom:9px"},
@@ -23152,9 +23297,13 @@ function memberModal(id){
     (id&&m.active&&isAdmin())? el("button",{class:"btn",onclick:()=>{
         closeModal(); leaveModal(member(id));
       }},"Make inactive") : null,
-    (id&&m.active&&isAdmin()&&onServer())? el("button",{class:"btn",onclick:()=>{
-        closeModal(); askTransferModal(id,null);
-      }},"Transfer to another charter") : null,
+    /* shown only when there is somewhere to move him to, and wired to the
+       move that works rather than the one that called a server we dropped */
+    (id&&m.active&&isAdmin()&&onServer()
+      && window.__MCF_SERVER__ && window.__MCF_SERVER__.putMembersAt)
+      ? el("button",{class:"btn",onclick:()=>{
+          closeModal(); moveCharterModal(id,null);
+        }},"Move to another charter") : null,
     (id&&isAdmin())? el("button",{class:"btn danger",onclick:()=>{
         const nEnt=entriesOf(id).length;
         askConfirm("Delete "+m.knownAs+" for good?",
@@ -23186,7 +23335,8 @@ function memberModal(id){
             bikes:cleanBikes(bikes), licenceTo:(f.licenceTo&&f.licenceTo.value)||"",
             active:f.active.checked, opening:Math.round((parseFloat(f.opening.value)||0)*100)/100,
             noCharge:f.noCharge.checked, chargeFrom:f.chargeFrom.value||"",
-            charter:(f.charter&&f.charter.value)||m.charter||"",
+            /* the charter whose books he is in - see the note above */
+            charter:f.charterName||m.charter||"",
             /* keep the rest of his prospect record exactly as it stands */
             prospect: Object.assign({}, pros(m), {patchedOn: f.patchedOn.value||""}) };
       if(!id && S.members.some(x=>x.id===rec.id)) rec.id = rec.id+"-"+Math.random().toString(36).slice(2,5);
