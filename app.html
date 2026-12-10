@@ -2964,7 +2964,7 @@ window.__MCF_REPAINT__=function(){ try{ if(S&&S.ready) renderAll(); }catch(e){} 
    itself rather than the club. */
 const APP_NAME="MC Management";
 const APP_SHORT="MC Management";
-const BUILD="99";   // shown bottom-left; say this number when something looks wrong
+const BUILD="100";   // shown bottom-left; say this number when something looks wrong
 /* The update button below reloads with ?fresh=... to get past the browser's own
    10-minute cache. Once we are here that job is done, so take it back out of the
    address bar — otherwise he bookmarks a URL with yesterday's stamp on it. */
@@ -3205,8 +3205,8 @@ function saveClub(patch){
   const body=JSON.parse(JSON.stringify(S.club));
   return serial("config/club",()=>S.db.doc("config/club").set(body)).catch(dbErr);
 }
-function saveMembers(){
-  const body={members:JSON.parse(JSON.stringify(S.members))};
+function rollForSave(){ return (S.members||[]).concat(S.testMembers||[]); } function saveMembers(){
+  const body={members:JSON.parse(JSON.stringify(rollForSave()))};
   return serial("config/members",()=>S.db.doc("config/members").set(body)).catch(dbErr);
 }
 function saveEvents(){
@@ -9322,7 +9322,7 @@ function saveProspect(id,patch){
   const before=S.members[i];
   S.members[i]=Object.assign({},before,{prospect:Object.assign({},pros(before),patch)});
   // deliberately NOT the forgiving saveMembers(): a refused write must be seen
-  const body={members:JSON.parse(JSON.stringify(S.members))};
+  const body={members:JSON.parse(JSON.stringify(rollForSave()))};
   return serial("config/members",()=>S.db.doc("config/members").set(body))
     .catch(e=>{ S.members[i]=before; throw e; });   // put it back if it did not land
 }
@@ -21403,7 +21403,7 @@ function permRollRow(r,chairRoles,byMember,charters,regions,offs,redraw){
           return el("div",{style:"font-size:11.5px;margin-top:2px;color:"
             +(never?"var(--warn)":"var(--muted)")},line);
         })()),
-      r.active===false? el("span",{class:"cat"},"Off the roll") : null,
+      r.test? el("span",{class:"cat",style:"background:var(--brass);border-color:var(--brass);color:#17150F;font-weight:700;letter-spacing:.5px"},"TEST") : null,       r.active===false? el("span",{class:"cat"},"Off the roll") : null,
       (r.email||"").trim()? null
         : el("span",{class:"cat",style:"border-color:var(--bad);color:var(--bad)"},"No email"),
       r.hasLogin
@@ -22664,7 +22664,7 @@ function saveCheck(){
       step(snap&&snap.exists? "Read it back \u2014 saving works on this machine"
                             : "Wrote it but could not read it back","ok");
       step("Now trying the members list, the one that matters\u2026","wait");
-      const body={members:JSON.parse(JSON.stringify(S.members))};
+      const body={members:JSON.parse(JSON.stringify(rollForSave()))};
       return withTimeout(S.db.doc("config/members").set(body),WRITE_WAIT);
     })
     .then(()=>{
@@ -24933,7 +24933,7 @@ async function boot(){
 
   db.doc("config/members").onSnapshot(snap=>{
     const d=snap.exists?snap.data():null;
-    S.members = (d&&Array.isArray(d.members))?thaw(d.members):[];
+    const raw=(d&&Array.isArray(d.members))?thaw(d.members):[]; S.testMembers = raw.filter(function(m){ return m && m.test===true; }); S.members = raw.filter(function(m){ return !(m && m.test===true); });
     gotMembers=true; check();
   }, e=>{ gotMembers=true; check(); });
 
